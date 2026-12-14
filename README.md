@@ -8,9 +8,13 @@
 
 arXiv 2026
 
+<hr>
+
 <p>
-<img src="https://img.shields.io/badge/Paper-arXiv%20(coming%20soon)-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper: arXiv, coming soon">
-<a href="https://modisp.github.io/"><img src="https://img.shields.io/badge/Project%20Page-modisp.github.io-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white" alt="Project page"></a>
+<a href="https://arxiv.org/abs/2612.18891"><img src="https://raw.githubusercontent.com/KaranpreetRaja/modisp/main/assets/button_paper.png" alt="Paper: arXiv:2612.18891" width="320"></a>&nbsp;&nbsp;&nbsp;&nbsp;<a href="https://modisp.github.io/"><img src="https://raw.githubusercontent.com/KaranpreetRaja/modisp/main/assets/button_project.png" alt="Project page: modisp.github.io" width="320"></a>
+</p>
+
+<p>
 <a href="https://modisp.github.io/docs/"><img src="https://img.shields.io/badge/Docs-read%20the%20docs-2da44e?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"></a>
 <img src="https://img.shields.io/badge/Release-v0.1.1-6e40c9?style=for-the-badge&logo=github&logoColor=white" alt="Latest release v0.1.1">
 <img src="https://img.shields.io/badge/License-MIT-444d56?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT license">
@@ -170,4 +174,16 @@ MIT. Third-party licenses are listed in [NOTICE](https://github.com/KaranpreetRa
 
 ## Citation
 
-Coming Soon!
+If you use MOD-ISP in your research, please cite:
+
+```bibtex
+@misc{raja2026modisp,
+      title={{MOD-ISP}: A Modular, Open, and Differentiable Image Signal Processor},
+      author={Raja, Karanpreet and Tedla, SaiKiran and Brown, Michael S.},
+      year={2026},
+      eprint={2612.18891},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2612.18891},
+}
+```
