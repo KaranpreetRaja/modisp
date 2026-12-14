@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "modisp"
+version = "0.1.1"
+description = "MOD-ISP: a modular, differentiable, DNG-compliant image signal processor in PyTorch"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "licenses/*"]
+dependencies = [
+    "torch>=2.4",
+    "numpy",
+    "exifread",
+    "imagecodecs",
+    "imageio",
+    "tifffile",
+    "Pillow",
+]
+keywords = ["DNG", "raw", "ISP", "differentiable", "PyTorch", "image processing"]
+
+[project.urls]
+Homepage = "https://modisp.github.io/"
+Repository = "https://github.com/KaranpreetRaja/modisp"
+Documentation = "https://github.com/KaranpreetRaja/modisp/tree/main/docs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/modisp"]
+
+["docs: runs the python blocks of the docs (needs MODISP_DOC_DATA)"]

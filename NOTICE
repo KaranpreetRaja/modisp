@@ -1,0 +1,24 @@
+Third-party notices
+===================
+
+MOD-ISP itself is released under the MIT License (see LICENSE). The parts listed below keep
+the terms of their original licences, which apply in addition to the MIT License.
+
+This package contains code derived from, or written to reproduce the behaviour of,
+the following third-party software. Their licence texts are reproduced unmodified
+in the licenses/ directory.
+
+1. DNG SDK
+   Parts of the colour processing, opcode, linearization and rendering code follow
+   the DNG SDK reference implementation.
+   Licence: licenses/DNG_SDK_LICENSE.txt (DNG SDK License Agreement, reproduced
+   unmodified from the DNG SDK 1.7.1 distribution). Adobe's notices must be kept, the DNG
+   logo and Adobe trademarks may not be used to promote derived products, and section 5 of
+   that agreement (indemnification) applies to commercial distribution.
+
+2. Independent JPEG Group's libjpeg (version 9c)
+   src/modisp/metadata/jpeg9.py is a reimplementation of the libjpeg 9c
+   baseline decode path used for lossy-JPEG DNG tiles.
+   This software is based in part on the work of the Independent JPEG Group.
+   Licence and acknowledgment: licenses/IJG_LIBJPEG_README (the libjpeg 9c README,
+   reproduced unmodified; see its LEGAL ISSUES section).

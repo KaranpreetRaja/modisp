@@ -1,0 +1,218 @@
+# MOD-ISP
+
+> This guide is for MOD-ISP 0.1.1. Check your version with modisp.__version__; for another version, read the llms.txt inside your installed package (modisp/llms.txt).
+
+> MOD-ISP (`import modisp`, version 0.1.0) renders raw DNG files to display images in PyTorch with the 17 stages of the DNG specification. Every stage is a named, replaceable `nn.Module` with the same interface, and the whole pipeline is differentiable: gradients reach the raw image, the DNG metadata and any network you put in as a stage. It runs on CPU, CUDA and Apple MPS. Rendering a crop of the output is exact: it equals the same pixels of the full render.
+
+## Install
+
+```bash
+pip install modisp
+```
+
+Python 3.10 or newer, PyTorch 2.4 or newer. A CUDA build of PyTorch is installed first from pytorch.org.
+
+## When NOT to use MOD-ISP
+
+- MOD-ISP reads DNG files. Raw files in other formats (CR3, NEF, ARW and so on) can be converted to DNG first.
+- It is not a camera-JPEG imitation. It follows the DNG specification (and, with `demosaic="bilinear"`, the Adobe DNG SDK's interpolation), so the look is the profile's, not the camera maker's.
+- It renders raw images. It is not an editor for RGB photos.
+
+## Names
+
+- `modisp("photo.dng")` is `modisp.render(...)`. One input gives one tensor, a list of inputs gives a list of tensors.
+- A pipeline is an ordered list of named stages. `modisp.StandardPipeline().names()` lists the 17 names: `pre_linearization_operations`, `linearization`, `post_linearization_operations`, `demosaic`, `post_demosaic_operations`, `default_crop`, `camera_to_xyz`, `xyz_to_prophoto`, `hue_sat_map`, `profile_gain_table_map`, `exposure_curve`, `profile_lut`, `tone_map`, `rgb_tables`, `color_space_transform`, `gamma_correction`, `orientation_flip`.
+- `modisp.Stage` is the base class for your own stages. Any `nn.Module` also works as a stage.
+- `modisp.Metadata` holds the DNG values the stages read. `modisp.read_metadata(path)` and `modisp.load_raw(path)` give one.
+- `modisp.Crop(top, left, height, width)` is a rectangle of the rendered image (output pixels).
+
+## Render a DNG
+
+```python
+import modisp
+
+srgb = modisp("photo.dng")      # (1, 3, H, W), float32 in [0, 1]
+p3 = modisp("photo.dng", output_space="p3")      # also "prophoto", "lab"
+modisp.save(srgb, "photo.png")                   # one image; .png/.jpg 8 bit, .tif 16 bit; values clipped to [0, 1]
+```
+
+## Render a crop
+
+```python
+crop = modisp.Crop(1000, 1000, 256, 256)         # top, left, height, width, in output pixels
+part = modisp("photo.dng", crop=crop)            # (1, 3, 256, 256), equals the full render [..., 1000:1256, 1000:1256]
+```
+
+## Get intermediate outputs
+
+```python
+srgb, stages = modisp("photo.dng", crop=crop, return_intermediates=True)   # or a list of names
+demosaiced = stages["demosaic"]                  # camera RGB; stages is an ordered dict by stage name
+srgb, stages = modisp("photo.dng", crop=crop, return_intermediates=["demosaic", "tone_map"])
+```
+
+## Edit the pipeline
+
+```python
+import torch.nn as nn
+
+pipeline = modisp.StandardPipeline()
+del pipeline.modules["profile_lut"]                    # remove a stage by name
+pipeline.insert(pipeline.index("tone_map"), "saturation")   # insert before a stage (a name or an integer position)
+pipeline.insert_after("demosaic", "bilateral_denoise")     # registered optional stages: modisp.list_stages(optional=True)
+my_tone_net = nn.Sequential(nn.Conv2d(3, 16, 1), nn.ReLU(), nn.Conv2d(16, 3, 1), nn.Sigmoid())
+pipeline.replace("tone_map", my_tone_net)              # any nn.Module takes the place of a stage
+pipeline.set_metadata(exposure=0.5)                    # +0.5 EV in every call
+srgb = pipeline("photo.dng", crop=crop)
+```
+
+Slices share the stage objects: `pipeline[:"demosaic"]` includes the named stage, `pipeline[:3]` excludes position 3. `front, back = pipeline.split(before="post_linearization_operations")` gives two pipelines; pass the same `crop=` to both.
+
+## A custom stage
+
+```python
+class Brightness(modisp.Stage):
+    required_metadata = ["brightness"]       # a field of meta (it may be your own)
+    receptive_field = 0                      # pixels each output depends on, per side; lets crops stay exact
+
+    def forward(self, x, meta):              # x: (N, C, H, W); meta: Metadata; forward(self, x) also works
+        return x * meta["brightness"].view(-1, 1, 1, 1)
+
+pipeline = modisp.StandardPipeline()
+pipeline.insert_after("tone_map", Brightness())
+raw, meta = modisp.load_raw("photo.dng")            # raw: (1, 1, H, W), stored values / 65535
+srgb = pipeline(raw, meta.replace(brightness=1.2), crop=crop)
+```
+
+A stage clips through `self._clip(x, lo, hi)` to work in all four modes. If `__init__` is defined, pass `**kw` to `super().__init__(**kw)`, and create parameters with `requires_grad=self.trainable`. A stage instance keeps its own `trainable`; stages a pipeline builds from names or classes take the pipeline's. A `forward` you write behaves the same alone and inside a pipeline.
+
+## Train a network through the pipeline
+
+```python
+import torch
+import torch.nn.functional as F
+
+net = nn.Sequential(nn.Conv2d(3, 16, 1), nn.ReLU(), nn.Conv2d(16, 3, 1), nn.Sigmoid())
+trained = modisp.StandardPipeline(mode="soft").replace("tone_map", net)
+opt = torch.optim.Adam(net.parameters(), lr=1e-2)
+for step in range(3):
+    top, left = torch.randint(0, 1000, (2,)).tolist()      # keep the crop inside the rendered image
+    crop = modisp.Crop(top, left, 256, 256)
+    target = modisp(raw, meta, crop=crop)                  # the default render, no gradient needed
+    loss = F.mse_loss(trained(raw, meta, crop=crop), target)
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+```
+
+For a network on the linearized raw (denoising, demosaicing research), put it between the halves of `split` and give both the same `crop`:
+
+```python
+front, back = modisp.StandardPipeline().split(before="post_linearization_operations")
+crop = modisp.Crop(1000, 1000, 256, 256)
+lin = front(raw, meta, crop=crop)            # the raw window the crop needs; black at 0, white at 1
+raw_net = nn.Conv2d(1, 1, 3, padding=1)      # must keep the window's size
+out = back(raw_net(lin), meta, crop=crop)    # (1, 3, 256, 256)
+```
+
+## Learnable metadata
+
+```python
+target = modisp(raw, meta.replace(exposure=0.5), crop=crop)
+fit = meta.learnable("exposure", "as_shot_neutral")     # an nn.Module; see modisp.LEARNABLE_FIELDS
+opt = torch.optim.Adam(fit.parameters(), lr=1e-2)
+for step in range(3):
+    loss = F.mse_loss(modisp(raw, fit, crop=crop), target)
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+fitted = fit.freeze()                                  # a plain Metadata with the fitted values
+```
+
+## Batch and mixed-size render
+
+```python
+outs = modisp(["photo.dng", "phone.dng"], crop=[modisp.Crop(0, 0, 256, 256), modisp.Crop(500, 700, 256, 256)])
+# a list of (3, h, w) tensors, one per file, whatever the camera or size; with no crop, full renders
+batch = torch.stack(outs)                              # stack only when the sizes match
+```
+
+For hundreds of files use `modisp.data` (`render_many`, `RawLoader`). `render_many(..., demosaic="bilinear")` is passed to the standard pipeline. `RawLoader(..., on_error="warn"|"raise")` skips or raises on a batch that fails to load, and `loader.errors` lists the failures.
+
+## Patch dataset for training
+
+```python
+from torch.utils.data import DataLoader
+from modisp.data import PatchDataset, RawDataset, collate
+
+dataset = RawDataset.from_paths(["photo.dng"])         # also RawDataset.from_directory("raws/")
+patches = PatchDataset(dataset, 128, patches_per_image=4, seed=0)    # 128 x 128 output pixels per patch
+loader = DataLoader(patches, batch_size=4, collate_fn=collate, num_workers=0)
+pipeline = modisp.StandardPipeline()
+for raws, metas in loader:                             # raws: (4, 1, h, w) with the margin the stages need
+    out = pipeline(raws, metas)                        # (4, 3, 128, 128)
+    break
+```
+
+## XYZ output
+
+```python
+xyz = modisp("photo.dng", crop=crop, output_space="xyz_d50")    # linear scene-referred XYZ (D50), via XYZPipeline
+```
+
+## Choose a mode
+
+```python
+pipeline = modisp.StandardPipeline(mode="surrogate")    # "exact_hard" (default), "soft", "surrogate", "straight_through"
+```
+
+The mode sets what a clip (black and white levels, table edges, tone-curve ends) does to the gradient:
+
+- `exact_hard` (default, alias `hard`): the exact DNG image and its true gradient; a clipped pixel gets gradient zero. Fine for networks with spatial context and for metadata fitting.
+- `soft`: smooth clips with a small slope past the limit, so every pixel gets a gradient. The image differs slightly near the limits. Use it for per-pixel networks (MLP, 1x1 convolutions) that replace a stage.
+- `surrogate`: the exact image, with the gradient of `soft`. Costs about one `exact_hard` plus one `soft` pass per step.
+- `straight_through`: the exact image, and the gradient passes through each clip as if it were not there.
+
+A pipeline gives its mode, `softness` and `soft_tail` to the stages it runs for the length of the call. Nothing is written on the stage, so two threads can render with one shared stage in different modes. A stage's own `mode=` applies only when you call the stage on its own, and a stage built with another `mode=` warns when it is added to a pipeline. The demosaic output clip follows the mode too: zero gradient where it binds in `exact_hard`, passed through in `straight_through`. `softness` (0 to 1) and `soft_tail` tune `soft` and `surrogate`; `modisp.SoftnessSchedule` anneals softness.
+
+## Demosaic
+
+AHD is the default demosaic on 2 x 2 Bayer files. Other CFAs (X-Trans, staggered, four-color) use a generic interpolation without a warning. `modisp(path, demosaic="bilinear")` or `StandardPipeline(demosaic="bilinear")` uses the Adobe DNG SDK's interpolation, with its 16-bit integer steps; the paper's reported PSNR was measured with it. To reproduce the paper: `modisp(path, demosaic="bilinear", mode="exact_hard", spec="1.7.1")`. AHD output is clipped to [0, 1] but not rounded to 16 bits. In `Demosaic(...)`, `balance_mosaic=False` interpolates the unbalanced raw values.
+
+## Common mistakes
+
+- Raw tensors from `load_raw` are stored values divided by 65535 (`values="scaled"`, the default), not linear: black is above 0 and white is often far below 1. `values="stored"` gives the uint16 integers, and `values="linear"` gives black at 0 and white at 1, the same as `modisp.linearize(raw, meta)`; then `pipe(raw, meta)` skips the stages already applied, so always use the `meta` returned with it.
+- Raw-scale rule for pipeline inputs: an integer tensor holds stored values; a float tensor is stored / 65535 unless its largest value is above 2.
+- A 3-D NumPy array is `(H, W, C)` when its last axis is 1, 3 or 4, else `(C, H, W)`. float64 is cast to float32.
+- Metadata: `{}` runs silently when no stage reads metadata, `None` runs with one warning. A missing required field raises.
+- `Crop(top, left, h, w)` is in output pixels (after the default crop and orientation). `Crop.raw(...)` is for raw-plane pixels. A raw tensor you cut yourself is not a crop: pass `input_origin=(top, left)`, or `input_origin="unknown", cfa_phase=(r, c)`. A raw tensor smaller than its metadata's image without these raises `CropError`.
+- DNG only. Other raw formats fail to read: convert them first.
+- In training loops render crops, not full images. A crop gives the same gradient for its pixels at a fraction of the memory. Crop offsets must lie inside the rendered image, or a `ValueError` names the rendered size.
+- Edit metadata with `meta.replace(exposure=0.5)` or `pipeline.set_metadata(exposure=0.5)`, never with keyword arguments to the call: `modisp("photo.dng", exposure=0.5)` raises `TypeError`. `replace` returns a copy and recomputes the derived fields.
+- Metadata values carry a leading batch dimension: `meta["as_shot_neutral"]` is `(1, 3)`. A custom stage reads `meta["name"].view(-1, 1, 1, 1)`.
+- The white balance and camera-to-XYZ stage is named `camera_to_xyz`. `white_balance` still works as an alias for the stage name; `pipeline.names()` lists the canonical names.
+- Slices: an integer end excludes the stop (`pipe[:3]`), a name end includes the stage (`pipe[:"demosaic"]`). Slices with a step raise `TypeError`.
+- The mode belongs to the pipeline, not to a stage inside it: `Stage(mode="soft")` has no effect once the stage is in a `StandardPipeline(mode="exact_hard")`, and MOD-ISP warns about it. Pass `mode=` to the pipeline. With `exact_hard`, a pixel clipped by a later stage gets no gradient, so a per-pixel network replacing `tone_map` should train under `soft` or `surrogate`.
+- A plain `nn.Module` stage has no clips and runs the same in every mode. A clip written with `torch.clip` in a `modisp.Stage` gets neither the soft nor the pass-through behavior: use `self._clip`.
+- A path input renders without an autograd graph unless something requires grad (an input tensor, learnable metadata or a trainable stage). To train, pass tensors from `load_raw`, or a network as a stage.
+- `pipeline.set_metadata(...)` overrides are not saved in `state_dict`; set them again after loading a checkpoint.
+- A custom stage that reads a field the metadata lacks raises `MissingMetadataError` naming the stage and the field. Add it with `meta.replace(field=...)`. `register_stage` refuses a name that is taken unless `overwrite=True`.
+- `PatchDataset(..., pipeline=)` defaults to `StandardPipeline`: pass the pipeline that renders the items. `strategy="grid"` is sized on the rendered output, its patches are distinct, and it raises if too many are asked for.
+- Scripts that use `render_many` or `RawLoader` with `num_workers > 0` start `spawn` workers and need the `if __name__ == "__main__":` guard.
+- float16 and bfloat16 raw tensors raise `ModispError`, and float64 on MPS raises `ModispDeviceError`.
+- Names from older code or other models that do not exist here: `MetadataBatch` (use `Metadata`), `get_as_list` (use `meta.per_image(name)`), `PipelineModule` (use `modisp.Stage` or any `nn.Module`), `exact_forward` (define `forward`), `clip_grad` (use `mode=`), `ProfileLUT`, `OrientationFlip` and `ToneMapping` (stage names are `profile_lut`, `orientation_flip` and `tone_map`; get a class with `modisp.stage_class(name)`), `Crop.at` (use `Crop(top, left, h, w)`).
+
+## Docs
+
+- [README](https://github.com/KaranpreetRaja/modisp/blob/main/README.md): install, quick start and the table of the 17 stages.
+- [docs/01-rendering.md](docs/01-rendering.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/01-rendering.md)): render files, lists, crops and tiles; stage outputs; output color spaces.
+- [docs/02-pipelines.md](docs/02-pipelines.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/02-pipelines.md)): remove, insert and replace stages; neural and custom stages; slicing and split; setting metadata.
+- [docs/03-optional-stages.md](docs/03-optional-stages.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/03-optional-stages.md)): optional stages: denoising, blur, sharpening, color and tone edits.
+- [docs/04-metadata.md](docs/04-metadata.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/04-metadata.md)): reading and editing metadata, batches, opcode lists, the field reference.
+- [docs/05-gradients.md](docs/05-gradients.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/05-gradients.md)): gradients to the raw image and the metadata, fitting metadata, training a stage, the four rendering modes.
+- [docs/06-datasets.md](docs/06-datasets.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/06-datasets.md)): datasets, loaders, training patches, rendering whole directories.
+- [docs/07-runtime.md](docs/07-runtime.md) ([GitHub](https://github.com/KaranpreetRaja/modisp/blob/main/docs/07-runtime.md)): devices, precision, compiling, options, warnings and errors.
+
+## Optional
+
+- [docs/README.md](docs/README.md): which page to read for which task, and the terms used on every page.
