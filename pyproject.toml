@@ -24,7 +24,7 @@ keywords = ["DNG", "raw", "ISP", "differentiable", "PyTorch", "image processing"
 [project.urls]
 Homepage = "https://modisp.github.io/"
 Repository = "https://github.com/KaranpreetRaja/modisp"
-Documentation = "https://github.com/KaranpreetRaja/modisp/tree/main/docs"
+Documentation = "https://modisp.github.io/docs/"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/modisp"]

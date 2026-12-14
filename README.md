@@ -11,7 +11,7 @@ arXiv 2026
 <p>
 <img src="https://img.shields.io/badge/Paper-arXiv%20(coming%20soon)-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="Paper: arXiv, coming soon">
 <a href="https://modisp.github.io/"><img src="https://img.shields.io/badge/Project%20Page-modisp.github.io-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white" alt="Project page"></a>
-<a href="https://github.com/KaranpreetRaja/modisp/tree/main/docs"><img src="https://img.shields.io/badge/Docs-read%20the%20docs-2da44e?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"></a>
+<a href="https://modisp.github.io/docs/"><img src="https://img.shields.io/badge/Docs-read%20the%20docs-2da44e?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"></a>
 <img src="https://img.shields.io/badge/Release-v0.1.1-6e40c9?style=for-the-badge&logo=github&logoColor=white" alt="Latest release v0.1.1">
 <img src="https://img.shields.io/badge/License-MIT-444d56?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT license">
 </p>
@@ -100,7 +100,7 @@ raw, meta = modisp.load_raw("photo.dng")
 srgb = pipe(raw, meta)                     # (1, 3, H, W)
 ```
 
-[02-pipelines.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/02-pipelines.md) shows how to remove, insert and train stages.
+[02-pipelines](https://modisp.github.io/docs/02-pipelines/) shows how to remove, insert and train stages.
 
 ### Look at the output of a stage
 
@@ -152,17 +152,17 @@ srgb = modisp("photo.dng", demosaic="bilinear", mode="exact_hard", spec="1.7.1")
 
 ## Documentation
 
-[docs/README.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/README.md) says which page to read for which task, and defines the terms used on every page.
+[The docs home page](https://modisp.github.io/docs/) says which page to read for which task, and defines the terms used on every page.
 
 | Page | Covers |
 |---|---|
-| [01-rendering.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/01-rendering.md) | files, lists, crops, tiles, stage outputs, output color spaces |
-| [02-pipelines.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/02-pipelines.md) | edit a pipeline, use a network or a custom stage, set metadata |
-| [03-optional-stages.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/03-optional-stages.md) | the optional stages: denoising, blur, sharpening, color and tone edits |
-| [04-metadata.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/04-metadata.md) | read and edit metadata, batches, opcode lists, the field reference |
-| [05-gradients.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/05-gradients.md) | gradients, fitting metadata, training a stage, rendering modes |
-| [06-datasets.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/06-datasets.md) | datasets, loaders, training patches, rendering a directory |
-| [07-runtime.md](https://github.com/KaranpreetRaja/modisp/blob/main/docs/07-runtime.md) | devices, speed, warnings and errors |
+| [01-rendering](https://modisp.github.io/docs/01-rendering/) | files, lists, crops, tiles, stage outputs, output color spaces |
+| [02-pipelines](https://modisp.github.io/docs/02-pipelines/) | edit a pipeline, use a network or a custom stage, set metadata |
+| [03-optional-stages](https://modisp.github.io/docs/03-optional-stages/) | the optional stages: denoising, blur, sharpening, color and tone edits |
+| [04-metadata](https://modisp.github.io/docs/04-metadata/) | read and edit metadata, batches, opcode lists, the field reference |
+| [05-gradients](https://modisp.github.io/docs/05-gradients/) | gradients, fitting metadata, training a stage, rendering modes |
+| [06-datasets](https://modisp.github.io/docs/06-datasets/) | datasets, loaders, training patches, rendering a directory |
+| [07-runtime](https://modisp.github.io/docs/07-runtime/) | devices, speed, warnings and errors |
 
 ## License
 
