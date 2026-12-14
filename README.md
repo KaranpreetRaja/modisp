@@ -2,9 +2,9 @@
 
 # MOD-ISP: A Modular, Open, and Differentiable Image Signal Processor
 
-**Karanpreet Raja<sup>1,*</sup> &nbsp;&middot;&nbsp; SaiKiran Tedla<sup>2,*</sup> &nbsp;&middot;&nbsp; Michael S. Brown<sup>1</sup>**
+**Karanpreet Raja<sup>1,&#42;</sup> &nbsp;&middot;&nbsp; SaiKiran Tedla<sup>2,&#42;</sup> &nbsp;&middot;&nbsp; Michael S. Brown<sup>1</sup>**
 
-<sup>1</sup>York University &nbsp;&nbsp; <sup>2</sup>University of Toronto &nbsp;&nbsp; <sup>*</sup>Equal contribution
+<sup>1</sup>York University &nbsp;&nbsp; <sup>2</sup>University of Toronto &nbsp;&nbsp; <sup>&#42;</sup>Equal contribution
 
 arXiv 2026
 
