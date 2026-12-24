@@ -100,13 +100,17 @@ for batch in loader:
 A batch has `images` (float32 raw, `(N, C, H, W)`), `metadata` (a `Metadata`), `sample_ids`, `indices` and a
 `padding_info`. The three files here come from different cameras, so each is a batch of its own.
 
-- `shuffle=True` shuffles the samples within each group.
+- `shuffle=True` shuffles the samples within each group. The order depends on `seed` (0 by default) and is the same
+  every time you iterate the loader. For a new order each epoch, build the loader again with another seed, for example
+  `RawLoader(..., shuffle=True, seed=epoch)`.
 - `group_order` sets the order of the groups. `"size_desc"` (the default) goes from the group with the most images
   to the one with the fewest, ties in camera-key order. `"key"` orders by camera and shape, and is the default when
   `optimize_processing=False`. `"shuffle"` randomizes the order with `seed`.
 
 A batch that fails to load is skipped with a `ModispWarning`, and its message is added to `loader.errors`.
-`RawLoader(..., on_error="raise")` raises a `RuntimeError` at the first failed batch instead.
+`RawLoader(..., on_error="raise")` raises a `RuntimeError` at the first failed batch instead. `loader.map` follows the
+same rule for a batch whose `fn` or forward raises. `pipeline(batch.images, batch.metadata, crop=...)` works on a
+batch from the loader.
 
 `num_workers` is the number of processes that decode and encode the files. By default the loader plans the number
 from the host and starts the workers with the `spawn` method, so a script that iterates it needs the usual

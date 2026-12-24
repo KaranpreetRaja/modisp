@@ -14,6 +14,7 @@ integers until they are on the device.
 
 from __future__ import annotations
 
+import copy
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -121,9 +122,12 @@ class RawDataset(_TorchDataset):
         return cls.from_samples(samples, **kw)
 
     def _like(self, corpus: Corpus) -> "RawDataset":
-        return RawDataset(corpus, desired_keys=self.desired_keys, cache_dir=self.cache_dir,
-                          cache_bytes=self.cache_bytes, decode_workers=self.decode_workers,
-                          raw_dtype=self.raw_dtype)
+        """Shallow copy over `corpus`: keeps the class and every attribute (pipeline included)."""
+        new = copy.copy(self)
+        new.corpus = corpus
+        new.samples = corpus.samples
+        new._cache = None
+        return new
 
     def subset(self, indices: Sequence[int]) -> "RawDataset":
         keep = sorted(set(int(i) for i in indices))
@@ -196,6 +200,11 @@ class RawDataset(_TorchDataset):
             x = _planes_from_array(read_raw_windows(path, [tuple(win)])[0])
         else:
             x = x[..., win.top:win.bottom, win.left:win.right]
+        # A window cut short by the raw edge is padded to the size an interior patch gets, so items collate.
+        ref = plan_one(meta, Crop(min(max(0, (out_h - h) // 2), max(0, out_h - h)),
+                                  min(max(0, (out_w - w) // 2), max(0, out_w - w)), h, w),
+                       (H, W), planes, pipeline=self.pipeline).window
+        x = _pad_window(x, max(win.height, ref.height), max(win.width, ref.width))
         meta["_crop_plan"] = plan
         return x, meta
 
@@ -264,6 +273,23 @@ class PatchDataset(RawDataset):
                          cache_dir=base.cache_dir, cache_bytes=cache_bytes,
                          decode_workers=base.decode_workers, **kw)
         self.pipeline = pipeline
+
+
+def _pad_window(x: Tensor, height: int, width: int) -> Tensor:
+    """Pad a `(C, h, w)` window at the bottom and right to `(C, height, width)`, repeating its last two lines.
+
+    The two lines keep the CFA phase; the plan still holds the true window, so the render is unchanged.
+    """
+    h, w = int(x.shape[-2]), int(x.shape[-1])
+    if h >= height and w >= width:
+        return x
+    out = x.new_zeros((x.shape[0], max(h, height), max(w, width)))
+    out[:, :h, :w] = x
+    for k in range(w, out.shape[-1]):
+        out[:, :h, k] = x[:, :, max(0, w - 2 + (k - w) % 2)]
+    for k in range(h, out.shape[-2]):
+        out[:, k, :] = out[:, max(0, h - 2 + (k - h) % 2), :]
+    return out
 
 
 def _rendered_size(s: Sample, base: RawDataset, pipeline) -> Optional[Tuple[int, int]]:

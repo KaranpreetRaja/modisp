@@ -19,6 +19,7 @@ from typing import (Any, Callable, Dict, Iterable, Iterator, List, Optional,
 import torch
 from torch import Tensor
 
+from ..runtime import bind_context
 from ..warnings import ModispWarning
 from .dataset import RawDataset
 from .sampler import ShapeGroupedBatchSampler
@@ -357,11 +358,14 @@ def _worker_init(dataset: RawDataset, torch_threads: int,
                  decode_workers: int) -> None:
     torch.set_num_threads(max(1, int(torch_threads)))
     os.environ.setdefault("MALLOC_ARENA_MAX", "2")
-    dataset.decode_workers = decode_workers
-    _WS["ds"] = dataset
-    _WS["collate"] = _make_collate()
+    _WS.update(_make_state(dataset, decode_workers))
+
+
+def _make_state(dataset: RawDataset, decode_workers: int) -> Dict[str, Any]:
+    """What `_prepare_batch` works on: the dataset, a collate and an encoder."""
     from ..metadata.encoder import MetadataEncoder
-    _WS["encoder"] = MetadataEncoder()
+    dataset.decode_workers = decode_workers
+    return {"ds": dataset, "collate": _make_collate(), "encoder": MetadataEncoder()}
 
 
 def _make_collate():
@@ -377,9 +381,13 @@ def _worker_ping(_x) -> int:
 
 def _worker_prepare(job: Tuple[int, List[int]]):
     """Decode, collate and encode one batch. Runs in a worker process."""
+    return _prepare_batch(_WS, job)
+
+
+def _prepare_batch(ws: Dict[str, Any], job: Tuple[int, List[int]]):
     bidx, indices = job
-    ds: RawDataset = _WS["ds"]
-    collate = _WS["collate"]
+    ds: RawDataset = ws["ds"]
+    collate = ws["collate"]
     try:
         items = [ds._load_item(i) for i in indices]
         images = [it[0] for it in items]
@@ -388,7 +396,7 @@ def _worker_prepare(job: Tuple[int, List[int]]):
         orients = ISPCollateFunction._extract_orientations_from_metadata_list(metas)
         batched, padding = collate._collate_images(images, orientations=orients)
         # Shared memory is only needed across a process; inline it would be a full-frame copy.
-        if not _WS.get("inline"):
+        if not ws.get("inline"):
             try:
                 batched.share_memory_()
             except Exception:
@@ -396,8 +404,8 @@ def _worker_prepare(job: Tuple[int, List[int]]):
         # Encode in the worker: encode_batch is pure Python, so on the consumer threads it would block the other streams.
         # Byte-identical profile data is shared so the encoder can mark those fields uniform.
         _canonicalise_shared_objects(metas)
-        mb = _WS["encoder"].encode_batch(metas)
-        return bidx, indices, batched, _pack_meta(mb), padding, None
+        mb = ws["encoder"].encode_batch(metas)
+        return bidx, indices, batched, (*_pack_meta(mb), metas), padding, None
     except Exception as e:
         return bidx, indices, None, None, None, f"{type(e).__name__}: {e}"
 
@@ -531,10 +539,12 @@ class RawLoader:
             return
         import multiprocessing as mp
         ctx = mp.get_context("spawn")
-        self._pool = ctx.Pool(
-            processes=self.num_workers, initializer=_worker_init,
-            initargs=(self.dataset, self.budget.worker_torch_threads,
-                      self.budget.decode_workers))
+        from ..runtime.options import spawn_environ
+        with spawn_environ():
+            self._pool = ctx.Pool(
+                processes=self.num_workers, initializer=_worker_init,
+                initargs=(self.dataset, self.budget.worker_torch_threads,
+                          self.budget.decode_workers))
 
     def start(self) -> "RawLoader":
         """Start the ingest workers (idempotent); returns self."""
@@ -551,9 +561,11 @@ class RawLoader:
     def _raw_batches(self, only: Optional[set] = None) -> Iterator[Tuple[int, List[int], Tensor, List[Dict], Any, Optional[str]]]:
         jobs = [j for j in enumerate(self._plan) if only is None or j[0] in only]
         if self.num_workers <= 0:
-            _worker_init(self.dataset, self.budget.worker_torch_threads,
-                         self.budget.decode_workers)
-            _WS["inline"] = True
+            # Per loader: two inline loaders must not share the module-level slot.
+            torch.set_num_threads(max(1, int(self.budget.worker_torch_threads)))
+            os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+            ws = _make_state(self.dataset, self.budget.decode_workers)
+            ws["inline"] = True
             if self.prefetch_threads > 1:
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(max_workers=self.prefetch_threads) as ex:
@@ -561,19 +573,19 @@ class RawLoader:
                     it = iter(jobs)
                     for _ in range(self.prefetch_threads + 1):
                         try:
-                            pending.append(ex.submit(_worker_prepare, next(it)))
+                            pending.append(ex.submit(bind_context(_prepare_batch), ws, next(it)))
                         except StopIteration:
                             break
                     while pending:
                         fut = pending.pop(0)
                         try:
-                            pending.append(ex.submit(_worker_prepare, next(it)))
+                            pending.append(ex.submit(bind_context(_prepare_batch), ws, next(it)))
                         except StopIteration:
                             pass
                         yield fut.result()
                 return
             for j in jobs:
-                yield _worker_prepare(j)
+                yield _prepare_batch(ws, j)
             return
         self._start_pool()
         for r in self._pool.imap_unordered(_worker_prepare, jobs, chunksize=1):
@@ -592,8 +604,9 @@ class RawLoader:
         # `metas` is normally encoded by the worker already; the dict case is the inline path.
         if self._encoder is None:
             self._encoder = MetadataEncoder()
-        if isinstance(metas, tuple) and len(metas) == 2:
+        if isinstance(metas, tuple) and len(metas) == 3:
             mb = _unpack_meta(metas[0], metas[1], self._encoder.schema).to(device)
+            mb._sources = list(metas[2])        # per-image source values, so crops can be planned
         elif hasattr(metas, "to"):
             mb = metas.to(device)
         else:
@@ -652,6 +665,10 @@ class RawLoader:
         `fn(batch: ReadyBatch, pipeline, device) -> Any`. If omitted, runs `pipeline._forward` and
         discards the result (for throughput benchmarks).
 
+        A batch that fails to load, or whose `fn` or forward raises, is skipped. As in iteration,
+        `on_error="warn"` warns once per failure after the run and lists it in `loader.errors`;
+        `on_error="raise"` stops and raises a `RuntimeError` for the first one.
+
         Streams share one `Pipeline` replica per device; per-stream replicas would each have their
         own compile cache. `_run_metadata_preprocessing` mutates the batch in place, so it runs
         under a per-device lock. `torch.cuda.empty_cache()` runs only after an out-of-memory error.
@@ -679,7 +696,12 @@ class RawLoader:
                     if stop.is_set():
                         break
                     t0 = time.perf_counter()
-                    q.put(item)
+                    while not stop.is_set():
+                        try:
+                            q.put(item, timeout=0.2)
+                            break
+                        except queue.Full:
+                            pass
                     blocked = time.perf_counter() - t0
                     with stats_lock:
                         stats["producer_blocked_s"] += blocked
@@ -687,7 +709,12 @@ class RawLoader:
                 errors.append(f"producer: {type(e).__name__}: {e}")
             finally:
                 for _ in range(streams):
-                    q.put(None)
+                    while not stop.is_set():
+                        try:
+                            q.put(None, timeout=0.2)
+                            break
+                        except queue.Full:
+                            pass
 
         def consumer(sid: int):
             device = self.devices[sid % len(self.devices)]
@@ -704,7 +731,10 @@ class RawLoader:
             pipeline_depth = max(1, int(getattr(self, "pipeline_depth", 2)))
             while not stop.is_set():
                 t_wait = time.perf_counter()
-                item = q.get()
+                try:
+                    item = q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
                 blocked = time.perf_counter() - t_wait
                 if item is None:
                     for _e in inflight:
@@ -719,6 +749,8 @@ class RawLoader:
                 bidx, indices, batched, metas, padding, err = item
                 if err is not None:
                     errors.append(f"batch {bidx}: {err}")
+                    if self.on_error == "raise":
+                        stop.set()
                     continue
                 try:
                     t_fin = time.perf_counter()
@@ -764,13 +796,15 @@ class RawLoader:
                     # Only an out-of-memory error justifies dropping the cache.
                     errors.append(f"batch {bidx} on {device}: "
                                   f"{type(e).__name__}: {e}")
+                    if self.on_error == "raise":
+                        stop.set()
                     if str(device).startswith("cuda") and \
                             isinstance(e, torch.cuda.OutOfMemoryError):
                         torch.cuda.empty_cache()
 
-        prod = threading.Thread(target=producer, daemon=True)
+        prod = threading.Thread(target=bind_context(producer), daemon=True)
         prod.start()
-        threads = [threading.Thread(target=consumer, args=(i,), daemon=True)
+        threads = [threading.Thread(target=bind_context(consumer), args=(i,), daemon=True)
                    for i in range(streams)]
         for t in threads:
             t.start()
@@ -780,6 +814,11 @@ class RawLoader:
         prod.join(timeout=30)
 
         self.errors = errors
+        if errors:
+            if self.on_error == "raise":
+                raise RuntimeError(f"RawLoader.map: {errors[0]}")
+            for e in errors:
+                _warnings.warn(f"RawLoader.map: {e}", ModispWarning, stacklevel=2)
         if ordered:
             results.sort(key=lambda r: r[0])
             return [r[1] for r in results]

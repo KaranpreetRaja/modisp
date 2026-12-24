@@ -549,14 +549,22 @@ def _worker_main(cfg: Dict[str, Any], out_q, ready_q=None, go_ev=None) -> None:
             res["t_start"] = time.time()
             counts = dl.map(_fn if need_out else None, num_streams=1,
                             collect=True)
+            write_errs = []
             if pool is not None:
-                # Rendering ends when the last file is written.
-                for f in pending:
-                    f.result()
-                pool.shutdown(wait=True)
+                # Rendering ends when the last file is written. A failed write is recorded; the
+                # others still count.
+                try:
+                    for f in pending:
+                        try:
+                            f.result()
+                        except Exception as e:                 # noqa: BLE001
+                            write_errs.append(f"write: {type(e).__name__}: {e}")
+                finally:
+                    pool.shutdown(wait=True)
             res["t_end"] = time.time()
-            res["n_ok"] = sum(int(c) for c in counts if isinstance(c, int))
-            errs = list(getattr(dl, "errors", []))
+            res["n_ok"] = max(0, sum(int(c) for c in counts if isinstance(c, int))
+                              - len(write_errs))
+            errs = list(getattr(dl, "errors", [])) + write_errs
             res["n_err"] = len(errs)
             res["errors"] = errs[:5]
             st = dict(getattr(dl, "stats", {}) or {})
@@ -815,6 +823,8 @@ class ISPRenderer:
         from ..runtime import _ENV as RUNTIME_ENV
         spawn_env = _allocator_env(self.cpu_allocator, self.devices, self.verbose,
                                    explicit=self._allocator_explicit)
+        from ..runtime.options import overlay_environ
+        spawn_env.update(overlay_environ())
         spawn_env[RUNTIME_ENV] = "1" if self.optimize_runtime else "0"
         if blocks and "OMP_WAIT_POLICY" not in os.environ:
             # Spinning OpenMP threads steal the cores shared with the ingest processes, so default to
@@ -886,14 +896,38 @@ class ISPRenderer:
             print(f"[render] {n_ready}/{len(procs)} workers ready in "
                   f"{startup_s:.1f}s; starting", flush=True)
 
+        # A worker killed by the OS (OOM, SIGKILL, segfault) never posts a result; poll with a
+        # timeout and count a worker that exited without one as failed.
+        import queue as _queue
         results = []
-        for _ in procs:
+        got = set()
+        gone_at: Dict[int, float] = {}
+        while len(got) < len(procs):
             try:
-                results.append(out_q.get())
+                r = out_q.get(timeout=2)
+                results.append(r)
+                got.add(r.get("worker", -1))
+                continue
+            except _queue.Empty:
+                pass
             except Exception as e:                             # noqa: BLE001
                 results.append({"n_ok": 0, "n_err": 1,
                                 "errors": [f"queue: {type(e).__name__}: {e}"],
                                 "t_start": 0.0, "t_end": 0.0, "compile_s": 0.0})
+                got.add(-1 - len(results))
+                continue
+            now = time.time()
+            for i, p in enumerate(procs):
+                if i in got or p.is_alive():
+                    continue
+                # A grace period lets a result already in flight arrive.
+                if now - gone_at.setdefault(i, now) >= 5:
+                    results.append({
+                        "n_ok": 0, "n_err": 1, "worker": i,
+                        "errors": [f"worker {i} died without reporting "
+                                   f"(exit code {p.exitcode}); its shard failed"],
+                        "t_start": 0.0, "t_end": 0.0, "compile_s": 0.0})
+                    got.add(i)
         for p in procs:
             p.join(timeout=60)
             if p.is_alive():
