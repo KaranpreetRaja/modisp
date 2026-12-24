@@ -737,7 +737,14 @@ class Linearization(Stage):
             r = repeats[i] if repeats is not None and i < len(repeats) else None
             return r if r is not None and r[0] >= 1 and r[1] >= 1 else None
 
+        def plane_whites(i):
+            # One WhiteLevel per plane (DNG allows it), only when they differ; else None.
+            w = white_levels[i].flatten()
+            return w if C > 1 and w.numel() == C and bool((w != w[0]).any()) else None
+
         def is_per_channel(i, bl):
+            if plane_whites(i) is not None:
+                return True
             n, r = bl.numel(), rep_of(i)
             if C > 1 and r is not None and n > 1 and n == r[0] * r[1] * C:
                 return True
@@ -752,8 +759,8 @@ class Linearization(Stage):
 
         for i in range(N):
             bl = black_levels[i].flatten()
-            wl = white_levels[i].flatten()[0]
-            dr = wl - bl
+            wl = white_levels[i].flatten()
+            dr = wl[0] - bl
             n = bl.numel()
 
             r = rep_of(i)
@@ -784,11 +791,13 @@ class Linearization(Stage):
                         dr_mask[i, 0, row_offset::4, 1::2] = dr[row_offset * 2 + 1]
                 continue
 
-            # Per-channel (multi-plane raw)
+            # Per-channel (multi-plane raw); white is one value per plane when they differ.
+            pw = plane_whites(i)
+            wl_c = pw if pw is not None else wl[0].expand(C)
             if n == C:
                 for c in range(C):
                     black_mask[i, c, :, :] = bl[c]
-                    dr_mask[i, c, :, :] = dr[c]
+                    dr_mask[i, c, :, :] = wl_c[c] - bl[c]
             elif n % C == 0:
                 # repeat_rows x repeat_cols x C, row-major with the sample index fastest (DNG spec order).
                 cells = n // C
@@ -802,10 +811,10 @@ class Linearization(Stage):
                         base = (r * cc + col) * C
                         for c in range(C):
                             black_mask[i, c, r::rr, col::cc] = bl[base + c]
-                            dr_mask[i, c, r::rr, col::cc] = dr[base + c]
+                            dr_mask[i, c, r::rr, col::cc] = wl_c[c] - bl[base + c]
             elif n == 1:
                 black_mask[i, :, :, :] = bl[0]
-                dr_mask[i, :, :, :] = dr[0]
+                dr_mask[i, :, :, :] = (wl_c - bl[0]).view(C, 1, 1)
             else:
                 raise ValueError(
                     f"Unsupported black level with {n} elements for a "
@@ -1013,7 +1022,12 @@ class Linearization(Stage):
         N = x.shape[0]
 
         bl = torch.stack([bl.flatten()[0] for bl in black_levels]).view(N, 1, 1, 1)
-        wl = torch.stack([wl.flatten()[0] for wl in white_levels]).view(N, 1, 1, 1)
+        C = x.shape[1]
+        if any(w.numel() == C > 1 and bool((w != w[0]).any()) for w in white_levels):
+            wl = torch.stack([w.flatten() if w.numel() == C else w.flatten()[:1].expand(C)
+                              for w in white_levels]).view(N, C, 1, 1)
+        else:
+            wl = torch.stack([wl.flatten()[0] for wl in white_levels]).view(N, 1, 1, 1)
 
         if is_prenormalized:
             raw = x * self.UINT16_MAX
@@ -1162,7 +1176,9 @@ class Linearization(Stage):
             raw = x
 
         # Other layouts (notably multi-plane raws, with repeat_rows*repeat_cols*C black entries) use _build_masks.
-        if bl.numel() not in (1, 4, 8) or (C > 1 and bl.numel() == C):
+        wf = white_level.flatten()
+        plane_white = C > 1 and wf.numel() == C and bool((wf != wf[0]).any())
+        if bl.numel() not in (1, 4, 8) or (C > 1 and bl.numel() == C) or plane_white:
             black_mask, dr_mask = self._build_masks(
                 [black_level], [white_level], 1, C, H, W, device, dtype
             )

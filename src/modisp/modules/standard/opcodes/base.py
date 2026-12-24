@@ -963,8 +963,13 @@ class OpcodeListOperations(Stage):
                 cur[:, :, t - cur_rect.top:b - cur_rect.top, l - cur_rect.left:r - cur_rect.left] = \
                     x[:, :, t - src.top:b - src.top, l - src.left:r - src.left]
         else:
-            cur = x[:, :, cur_rect.top - held.top:cur_rect.bottom - held.top,
-                    cur_rect.left - held.left:cur_rect.right - held.left]
+            # cur_rect (window plus margin) can reach past the held tensor: pad, never slice negative.
+            cur = x.new_zeros((1, x.shape[1], cur_rect.height, cur_rect.width))
+            t, l = max(held.top, cur_rect.top), max(held.left, cur_rect.left)
+            b, r = min(held.bottom, cur_rect.bottom), min(held.right, cur_rect.right)
+            if b > t and r > l:
+                cur[:, :, t - cur_rect.top:b - cur_rect.top, l - cur_rect.left:r - cur_rect.left] = \
+                    x[:, :, t - held.top:b - held.top, l - held.left:r - held.left]
         extent = tuple(size) if rec['page'] else \
             tuple(list_extents(view, 1, self.LIST_TAG, (plan.full_height, plan.full_width))[0])
         view.tensors['_crop_plans'] = [plan]

@@ -580,6 +580,8 @@ class Demosaic(AHDInterpolation, Stage):
             (N, H + 2*pad_size, W + 2*pad_size)
         """
         N, H, W = bayer.shape
+        if H < 2 or W < 2:
+            raise ValueError(f"demosaicing needs a mosaic of at least 2x2 pixels, got {H}x{W}")
         device = bayer.device
         dtype = bayer.dtype
         pH = H + 2 * pad_size
@@ -590,7 +592,7 @@ class Demosaic(AHDInterpolation, Stage):
         padded[:, pad_size:H + pad_size, pad_size:W + pad_size] = bayer
 
         for i in range(pad_size):
-            src_row = i % 2
+            src_row = (i - pad_size) % 2
             padded[:, i, pad_size:W + pad_size] = bayer[:, src_row, :]
 
         for i in range(pad_size):
@@ -600,7 +602,7 @@ class Demosaic(AHDInterpolation, Stage):
 
         # Columns copy from the padded array, so the corners follow the padded rows.
         for j in range(pad_size):
-            src_col = pad_size + (j % 2)
+            src_col = pad_size + ((j - pad_size) % 2)
             padded[:, :, j] = padded[:, :, src_col]
 
         for j in range(pad_size):

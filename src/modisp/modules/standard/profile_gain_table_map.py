@@ -1,5 +1,6 @@
 """ProfileGainTableMap stage: a 3D gain table over (row, column, input weight) applied to RGB."""
 
+import numpy as np
 import torch
 from typing import List, Dict, Any, Tuple
 
@@ -25,7 +26,9 @@ class ProfileGainTableMap(Stage):
     # original_height/width: the Stage3Image bounds the map is positioned over (DNG SDK).
     # render_baseline_exposure: the render value (tag + profile offset - log2(Stage3Gain)) that scales the
     # map input weight (exposureWeightGain).
-    optional_metadata = ['original_height', 'original_width', 'render_baseline_exposure']
+    # support_overrange, default_crop_origin: read live, so replacing them takes effect.
+    optional_metadata = ['original_height', 'original_width', 'render_baseline_exposure', 'support_overrange',
+                         'default_crop_origin']
 
     def __init__(self, trainable: bool = False, **kwargs):
         super().__init__(trainable, **kwargs)
@@ -111,6 +114,14 @@ class ProfileGainTableMap(Stage):
             stage3_h = [float(h) for h, _ in trimmed]
             stage3_w = [float(w) for _, w in trimmed]
         render_baseline = per_image('render_baseline_exposure')
+        overrange = per_image('support_overrange')
+        try:
+            origins = metadata.per_image('default_crop_origin')
+        except (KeyError, AttributeError):
+            origins = []
+        origins = [None if o is None else np.asarray(o.detach().cpu() if isinstance(o, torch.Tensor) else o,
+                                                     dtype=np.float64).reshape(-1) for o in origins]
+        origins = [o if o is not None and o.size >= 2 else None for o in origins]
         plans = crop_plans(metadata)
         
         has_map = []
@@ -169,7 +180,8 @@ class ProfileGainTableMap(Stage):
                 # ExposureWeightGain = 2^fBaselineExposure (render value)
                 be = render_baseline[i]
                 baseline_exposure_list.append(be if be is not None else float(pgtm.get('baseline_exposure', 0.0)))
-                support_overrange_list.append(bool(pgtm.get('support_overrange', False)))
+                so = overrange[i]
+                support_overrange_list.append(bool(pgtm.get('support_overrange', False)) if so is None else bool(so))
                 
                 miw = pgtm.get('map_input_weights', [0.0, 0.0, 0.0, 0.0, 1.0])
                 if isinstance(miw, torch.Tensor):
@@ -191,8 +203,9 @@ class ProfileGainTableMap(Stage):
                 active_area_h_list.append(float(ah))
                 # A crop starts further into the render frame.
                 offset_v, offset_h = (0, 0) if plans is None else (plans[i].render_top, plans[i].render_left)
-                crop_origin_h_list.append(float(pgtm.get('crop_origin_h', 0.0)) + offset_h)
-                crop_origin_v_list.append(float(pgtm.get('crop_origin_v', 0.0)) + offset_v)
+                o = origins[i] if i < len(origins) else None
+                crop_origin_h_list.append((float(pgtm.get('crop_origin_h', 0.0)) if o is None else float(o[0])) + offset_h)
+                crop_origin_v_list.append((float(pgtm.get('crop_origin_v', 0.0)) if o is None else float(o[1])) + offset_v)
             else:
                 # Identity: 1x1x1 table of 1.0, limits 0 (all indices land on it), support_overrange=True.
                 map_points_v_list.append(1)
