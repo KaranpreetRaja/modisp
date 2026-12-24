@@ -190,7 +190,8 @@ def save(image: Tensor, path) -> str:
     """Save one rendered image, (3, H, W) or (1, 3, H, W), as a file and return the path.
 
     The format follows the extension: ``.png``, ``.jpg`` and ``.jpeg`` write 8 bits, ``.tif`` and ``.tiff``
-    write 16 bits. Values are clipped to [0, 1] and rounded. A batch of more than one image, or a list, is an
+    write 16 bits. Values are clipped to [0, 1] and rounded; NaN becomes 0 and a warning says so. Pass floats in
+    [0, 1]: integer tensors (e.g. uint8 0-255) are an error. A batch of more than one image, or a list, is an
     error: pass one image, e.g. ``images[0]``.
     """
     ext = os.path.splitext(str(path))[1].lower()
@@ -204,7 +205,16 @@ def save(image: Tensor, path) -> str:
     if image.ndim != 3 or image.shape[0] != 3:
         raise ValueError(f"modisp.save takes a (3, H, W) or (1, 3, H, W) tensor, got {tuple(image.shape)}; "
                          "for a batch pass one image, e.g. images[0]")
-    x = image.detach().cpu().float().clip(0, 1).permute(1, 2, 0)
+    if not image.dtype.is_floating_point:
+        raise ValueError(f"modisp.save takes floats in [0, 1], got dtype {image.dtype}; "
+                         "convert first, e.g. image.float() / 255 for uint8")
+    x = image.detach().cpu().float()
+    bad = ~torch.isfinite(x)
+    if bad.any():
+        from .warnings import warn
+        warn("save", f"the image has {int(bad.sum())} NaN or infinite values",
+             "NaN is written as 0 and infinities as 0 or 1; find where they come from.")
+    x = torch.nan_to_num(x, nan=0.0).clip(0, 1).permute(1, 2, 0)
     if ext in _SAVE_16BIT:
         import tifffile
         tifffile.imwrite(path, (x * 65535 + 0.5).to(torch.int32).numpy().astype("uint16"), photometric="rgb")
