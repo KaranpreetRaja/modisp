@@ -157,6 +157,10 @@ print(float((part - full[..., 300:428, 500:628]).abs().max()))
 # 0.0
 ```
 
+A spatial stage placed after `post_demosaic_operations`, such as `UnsharpMask` or `LocalContrast` after `tone_map`,
+also gives the exact crop, but each crop then renders the full image first and issues a `CropFallbackWarning`. This
+is slower and uses more memory, which matters when you train on crops.
+
 ## Demosaicing
 
 Demosaicing is not an optional stage. The standard `demosaic` stage has an `algorithm` option, `"ahd"` or

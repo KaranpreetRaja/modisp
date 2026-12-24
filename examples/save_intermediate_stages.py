@@ -22,7 +22,7 @@ def main(folder, out_dir, stages):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     pipe = modisp.StandardPipeline()
-    for path in sorted(Path(folder).glob("*.dng")):
+    for path in sorted(p for p in Path(folder).iterdir() if p.suffix.lower() == ".dng"):
         tr = pipe.trace(path, stages=stages)                # keeps only the named stages
         for name in stages:
             to_png(tr[name].detach(), out_dir / f"{path.stem}_{name}.png")
