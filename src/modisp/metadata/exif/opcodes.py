@@ -128,8 +128,12 @@ def parse_opcodes(opcode_list):
 
     opcodes = {}
     for j in range(num_opcodes):
-        pass 
-        
+        if i + 16 > len(opcode_list):
+            from ...warnings import OpcodeWarning, warn as _warn
+            _warn("parse_opcodes", f"opcode list declares {num_opcodes} opcodes but holds {j}; the rest is "
+                  "truncated and ignored", category=OpcodeWarning)
+            break
+
         opcode_id_ = struct.unpack(endian_sign + "I", opcode_list[i:i + 4])[0]
         i += 4
         dng_spec_ver = [struct.unpack(endian_sign + "B", opcode_list[i + k:i + k + 1])[0] for k in range(4)]

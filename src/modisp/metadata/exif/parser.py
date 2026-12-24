@@ -19,6 +19,85 @@ class Tag:
         self.data_format = -1
         self.num_values = -1
         self.values = []
+        self.zero_den = ()  # indices of rationals stored as n/0 (kept as n/1 in values)
+
+# Tags whose values are IFD offsets: SubIFDs, Exif IFD, GPS IFD, Interoperability IFD.
+_IFD_POINTER_TAGS = (330, 34665, 34853, 40965)
+MAX_IFDS = 10000  # IFDs walked before a file is called hostile
+
+
+def check_ifd_chain(fid, name=""):
+    """Raise ``DngReadError`` when the IFDs of a TIFF/DNG stream loop or are absurdly many.
+
+    Follows the next-IFD chain and the SubIFD / Exif / GPS / Interoperability pointers. An IFD
+    that points back at one of its ancestors makes tifffile and exifread walk forever. Unreadable
+    structure is not an error here: that branch just ends and the real reader reports it.
+    """
+    from ..dng_raw import DngReadError
+
+    def fail(msg):
+        raise DngReadError(f"{name or 'file'}: {msg}")
+
+    try:
+        fid.seek(0)
+        head = fid.read(16)
+        endian = "<" if head[:2] == b"II" else ">" if head[:2] == b"MM" else None
+        if endian is None:
+            return
+        version = struct.unpack_from(endian + "H", head, 2)[0]
+        if version == 43:
+            big, first = True, struct.unpack_from(endian + "Q", head, 8)[0]
+        elif version == 42:
+            big, first = False, struct.unpack_from(endian + "I", head, 4)[0]
+        else:
+            return
+    except struct.error:
+        return
+    count_fmt, count_size, entry_size, field = ("Q", 8, 20, 8) if big else ("H", 2, 12, 4)
+    off_fmt = "Q" if big else "I"
+    sizes = {3: 2, 4: 4, 13: 4, 16: 8, 18: 8}
+    codes = {3: "H", 4: "I", 13: "I", 16: "Q", 18: "Q"}
+    fid.seek(0, 2)
+    end = fid.tell()
+    done = set()
+    stack = [(first, ())]
+    while stack:
+        off, anc = stack.pop()
+        if off == 0 or off + count_size > end:
+            continue
+        if off in anc:
+            fail(f"IFD chain loops at offset {off}")
+        if off in done:
+            continue
+        if len(done) >= MAX_IFDS:
+            fail(f"more than {MAX_IFDS} IFDs; the IFD chain looks corrupt or hostile")
+        done.add(off)
+        try:
+            fid.seek(off)
+            n = struct.unpack(endian + count_fmt, fid.read(count_size))[0]
+            n = min(n, (end - off) // entry_size)
+            body = fid.read(n * entry_size + field)
+            nxt = struct.unpack_from(endian + off_fmt, body, n * entry_size) if len(body) >= n * entry_size + field else (0,)
+            kids = []
+            for k in range(n):
+                tag, typ, cnt = struct.unpack_from(endian + "HH" + off_fmt, body, k * entry_size)
+                if tag not in _IFD_POINTER_TAGS or typ not in sizes or cnt > 4096:
+                    continue
+                size = sizes[typ] * cnt
+                vpos = k * entry_size + 4 + field
+                if size <= field:
+                    raw = body[vpos:vpos + size]
+                else:
+                    ptr = struct.unpack_from(endian + off_fmt, body, vpos)[0]
+                    fid.seek(ptr)
+                    raw = fid.read(size)
+                if len(raw) == size:
+                    kids.extend(struct.unpack(endian + codes[typ] * cnt, raw))
+        except (struct.error, OverflowError, OSError, ValueError):
+            continue
+        anc = anc + (off,)
+        for child in (*kids, nxt[0]):
+            stack.append((child, anc))
 
 
 def parse_exif(image_path, verbose=True):
@@ -31,6 +110,7 @@ def parse_exif(image_path, verbose=True):
     ifds = {}  # dict of <offset, Ifd> pairs; using offset to IFD as key.
 
     with open(image_path, 'rb') as fid:
+        check_ifd_chain(fid, image_path)
         fid.seek(0)
         b0 = fid.read(1)
         _ = fid.read(1)
@@ -217,9 +297,13 @@ def parse_exif_tag(binary_file, endian_sign, verbose=True, bigtiff=False):
             code = 'l' if signed else 'L'
             ints = struct.unpack("{}{}{}".format(endian_sign, 2 * n, code), raw)
             append = tag.values.append
+            zero = []
             for i in range(n):
                 den = ints[2 * i + 1]
+                if den == 0:
+                    zero.append(i)
                 append(Fraction(ints[2 * i], den if den != 0 else 1))
+            tag.zero_den = tuple(zero)
         elif fmt_name == 'ascii string':
             # One 1-byte bytes object per value, so b''.join(tag.values) gives the string.
             tag.values = [raw[i:i + 1] for i in range(n)]

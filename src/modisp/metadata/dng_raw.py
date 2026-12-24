@@ -42,6 +42,8 @@ def _select_raw_page(tif):
     The main IFD is usually a small preview and the raw lives in a SubIFD, so every
     ``tifffile.series`` first page is scanned.
     """
+    from .exif.parser import check_ifd_chain
+    check_ifd_chain(tif.filehandle, getattr(tif.filehandle, "name", ""))
     best = None
     best_area = -1
     try:
@@ -68,6 +70,8 @@ def _select_raw_page(tif):
         if photo not in _RAW_PHOTOMETRICS:
             continue
         area = int(page.shape[0]) * int(page.shape[1])
+        if area <= 0:
+            continue  # empty raw page (ImageWidth or ImageLength 0)
         # NewSubfileType bit 0 = reduced-resolution image. The SDK renders the main image
         # (NewSubfileType 0), which is not always the largest raw page.
         # Same rule as exif.opcodes._find_raw_ifd.
@@ -763,6 +767,7 @@ def read_semantic_masks(path: str, names: Sequence[str]) -> dict:
     _require_deps()
     import tifffile
     with tifffile.TiffFile(path) as tif:
+        _select_raw_page(tif)  # loop guard
         for top in tif.pages:
             for page in [top] + list(top.pages or []):
                 nst = page.tags.get('NewSubfileType')

@@ -85,7 +85,9 @@ class DNGFile:
                 if self._tags is None:
                     import exifread
                     from .exif.bigtiff import classic_tiff_stream, is_bigtiff_header
+                    from .exif.parser import check_ifd_chain
                     with open(self.path, 'rb') as f:
+                        check_ifd_chain(f, self.path)
                         if is_bigtiff_header(f.read(4)):
                             # exifread reads classic TIFF only; give it the IFD tree in classic form
                             self._tags = exifread.process_file(classic_tiff_stream(self.path))

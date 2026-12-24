@@ -13,6 +13,7 @@ import struct
 import numpy as np
 
 from .exif.parser import parse_exif, get_tag_values_from_ifds
+from .exif.opcodes import _find_raw_ifd
 
 
 def get_tag_values_from_ifd0(tag_num, ifds):
@@ -40,6 +41,27 @@ def get_values(tags, possible_keys):
     return values
 
 
+def get_raw_tag_values(tags, ifds, possible_keys, tag_num):
+    """Values of a raw-IFD tag, read from the IFD the pixels and opcodes come from.
+
+    The main raw IFD (``_find_raw_ifd``) wins, so a reduced-resolution IFD or IFD0 that carries its
+    own copy of the tag cannot supply values for the main raw. Without a raw IFD, or when it lacks
+    the tag, falls back to the IFD0 exifread value, then the first IFD that has the tag. A rational
+    with a zero denominator reads as 0, as in ``get_values``.
+    """
+    raw_ifd = _find_raw_ifd(ifds) if ifds else None
+    tag = raw_ifd.tags.get(tag_num) if raw_ifd is not None else None
+    if tag is not None and len(tag.values) > 0:
+        values = tag.values
+        if isinstance(values, list) and tag.zero_den:
+            values = [Fraction(0) if i in tag.zero_den else v for i, v in enumerate(values)]
+        return values
+    vals = get_values(tags, possible_keys)
+    if vals is None:
+        vals = get_tag_values_from_ifds(tag_num, ifds)
+    return vals
+
+
 def safe_convert_to_float_array(data, shape):
     """Metadata values (Fractions, 'num/den' strings) as a float64 array of ``shape``."""
     if data is None:
@@ -61,9 +83,7 @@ def get_linearization_table(tags, ifds):
     # does not expose, so scan the IFDs. When it is in IFD0,
     # exifread lists the tag with no values, which must not hide the table.
     possible_keys = ['Image Tag 0xC618', 'Image Tag 50712', 'LinearizationTable', 'Image LinearizationTable']
-    vals = get_values(tags, possible_keys)
-    if not vals:
-        vals = get_tag_values_from_ifds(50712, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50712)
     return vals
 
 
@@ -93,17 +113,13 @@ def _sdk_round_blacks(vals, signed):
 
 def get_black_level(tags, ifds):
     possible_keys = ['Image Tag 0xC61A', 'Image Tag 50714', 'BlackLevel', 'Image BlackLevel']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50714, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50714)
     return _sdk_round_blacks(vals, signed=False)
 
 
 def get_white_level(tags, ifds):
     possible_keys = ['Image Tag 0xC61D', 'Image Tag 50717', 'WhiteLevel', 'Image WhiteLevel']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50717, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50717)
     return vals
 
 
@@ -111,9 +127,7 @@ def get_black_level_repeat_dim(tags, ifds):
     """BlackLevelRepeatDim (DNG tag 50713): (rows, cols) of the BlackLevel pattern; default (1, 1)."""
     possible_keys = ['Image Tag 0xC619', 'Image Tag 50713', 'BlackLevelRepeatDim',
                      'Image BlackLevelRepeatDim']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50713, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50713)
     if vals is None or len(vals) < 2:
         return [1, 1]
     return [int(vals[0]), int(vals[1])]
@@ -123,9 +137,7 @@ def get_black_level_delta_h(tags, ifds):
     """BlackLevelDeltaH (50715): one SRATIONAL black offset per ActiveArea column (raw SubIFD)."""
     possible_keys = ['Image Tag 0xC61B', 'Image Tag 50715', 'BlackLevelDeltaH',
                      'Image BlackLevelDeltaH']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50715, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50715)
     return _sdk_round_blacks(vals, signed=True)
 
 
@@ -133,26 +145,20 @@ def get_black_level_delta_v(tags, ifds):
     """BlackLevelDeltaV (50716): one SRATIONAL black offset per ActiveArea row (raw SubIFD)."""
     possible_keys = ['Image Tag 0xC61C', 'Image Tag 50716', 'BlackLevelDeltaV',
                      'Image BlackLevelDeltaV']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50716, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50716)
     return _sdk_round_blacks(vals, signed=True)
 
 
 def get_cfa_pattern(tags, ifds):
     possible_keys = ['CFAPattern', 'Image CFAPattern']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(33422, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 33422)
     return vals
 
 
 def get_cfa_repeat_pattern_dim(tags, ifds):
     """CFARepeatPatternDim (33421): (rows, cols) of the CFA repeat, (2, 2) for Bayer (raw SubIFD)."""
     possible_keys = ['CFARepeatPatternDim', 'Image CFARepeatPatternDim']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(33421, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 33421)
     return vals
 
 
@@ -163,18 +169,14 @@ def get_cfa_layout(tags, ifds):
     4/5 offset even rows by 1/2 column.
     """
     possible_keys = ['Image Tag 50711', 'CFALayout', 'Image CFALayout']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50711, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50711)
     return vals
 
 
 def get_cfa_plane_color(tags, ifds):
     """CFAPlaneColor (50710): raw plane to color (0=R, 1=G, 2=B); (0, 1, 2) when absent."""
     possible_keys = ['Image Tag 50710', 'CFAPlaneColor', 'Image CFAPlaneColor']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50710, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50710)
     return vals
 
 
@@ -183,9 +185,7 @@ def get_default_crop_origin(tags, ifds):
         'Image Tag 0xC61F', 'Image Tag 50719',
         'DefaultCropOrigin', 'Image DefaultCropOrigin'
     ]
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50719, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50719)
     return vals  # [DefaultCropOriginH, DefaultCropOriginV]
 
 
@@ -194,9 +194,7 @@ def get_default_crop_size(tags, ifds):
         'Image Tag 0xC620', 'Image Tag 50720',
         'DefaultCropSize', 'Image DefaultCropSize'
     ]
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50720, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50720)
     return vals  # [DefaultCropSizeH, DefaultCropSizeV]
 
 
@@ -208,9 +206,7 @@ def get_default_scale(tags, ifds):
     """
     possible_keys = ['Image Tag 0xC61E', 'Image Tag 50718', 'DefaultScale',
                      'Image DefaultScale']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50718, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50718)
     return vals  # [DefaultScaleH, DefaultScaleV]
 
 
@@ -401,17 +397,13 @@ def get_as_shot_white_xy(tags, ifds):
 
 def get_active_area(tags, ifds):
     possible_keys = ['Image Tag 0xC68D', 'Image Tag 50829', 'ActiveArea', 'Image ActiveArea']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50829, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50829)
     return vals
 
 
 def get_masked_area(tags, ifds):
     possible_keys = ['Image Tag 0xC68E', 'Image Tag 50830', 'MaskedAreas', 'Image MaskedAreas']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(50830, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 50830)
     return vals
 
 
@@ -485,9 +477,7 @@ def get_orientation(tags, ifds):
 
 def get_noise_profile(tags, ifds):
     possible_keys = ['Image Tag 0xC761', 'Image Tag 51041', 'NoiseProfile', 'Image NoiseProfile']
-    vals = get_values(tags, possible_keys)
-    if vals is None:
-        vals = get_tag_values_from_ifds(51041, ifds)
+    vals = get_raw_tag_values(tags, ifds, possible_keys, 51041)
     return vals
 
 
