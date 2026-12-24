@@ -385,7 +385,7 @@ def extract_vignette_radial_params(metadata: Dict[str, Any]) -> Optional[Tuple[V
                                        ('cx_hat', 0.5), ('cy_hat', 0.5))]
     learnable = None
     if any(isinstance(v, torch.Tensor) for v in raw):
-        learnable = torch.stack([torch.as_tensor(v, dtype=torch.float64) for v in raw])
+        learnable = torch.stack([v.to("cpu").to(torch.float64) if isinstance(v, torch.Tensor) else torch.tensor(v, dtype=torch.float64) for v in raw])
         raw = [float(v.detach()) if isinstance(v, torch.Tensor) else v for v in raw]
     params = VignetteRadialParams(
         params=np.array(raw[:5], dtype=np.float64),

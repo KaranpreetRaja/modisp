@@ -99,6 +99,7 @@ class Metadata:
         self._resolved = False
         self._changed: FrozenSet[str] = frozenset()         # _resolve(): fields that may change per call
         self._live_grad = False                             # _resolve(): a learnable field requires grad
+        self._grad_set: set = set()                         # fields of a resolved view set to a tensor requiring grad
 
     def get(self, key: str, default: Any = None) -> Any:
         """The current value of ``key`` (as ``meta[key]``), or ``default`` when the key is absent."""
@@ -406,6 +407,7 @@ class Metadata:
         new._resolved = self._resolved
         new._changed = self._changed
         new._live_grad = self._live_grad
+        new._grad_set = set(self._grad_set)
 
     def select(self, idx: List[int]) -> 'Metadata':
         """The images ``idx`` (in that order), as a new Metadata. Learnable fields must be resolved first."""
@@ -490,12 +492,24 @@ class Metadata:
                 template is None and self.schema is not None and self.schema.get_field(key) is None)):
             self._set_tensor(key, self._batched_tensor(value, template, n), uniform=False)
             per_image = None
+            if self._resolved and value.requires_grad:
+                self._live_grad = True
+                self._grad_set.add(key)
         else:
+            self._grad_set.discard(key)
             per_image = self._split_value(key, value, template, n)
             self._check_size(key, per_image, template)
             self._set_encoded(key, per_image)
         self._list_cache.clear()
         self._changed_fields({key}, per_image)
+        if self._resolved:
+            # a resolved view is not resolved again: derived fields follow every live value at once, so
+            # an earlier override is not lost when a later one feeds the same derivation
+            live = {k: self.tensors[k] for k in self._grad_set if _any_requires_grad(self.tensors.get(k))}
+            if self._params:
+                live.update({n: self._param_value(n) for n in self._params if n not in live})
+            if live:
+                self._derive_into(self, live)
 
     def _check_size(self, key: str, per_image: List[Any], template) -> None:
         """Raise ValueError when a per-image value has a different size from the stored field's."""
@@ -744,7 +758,7 @@ class Metadata:
         return any(_any_requires_grad(v) for v in self.tensors.values())
 
     def _initial_value(self, name: str) -> torch.Tensor:
-        """The current value of ``name`` as an (N, ...) float64 tensor."""
+        """The current value of ``name`` as an (N, ...) float64 tensor, on the CPU (MPS has no float64)."""
         from .learnable import LEARNABLE_FIELDS
         n = self._batch_size
         spec = LEARNABLE_FIELDS[name]
@@ -772,11 +786,11 @@ class Metadata:
         if v is None:
             raise ValueError(f"learnable('{name}'): this metadata has no '{name}'")
         if isinstance(v, torch.Tensor):
-            return v.detach().to(torch.float64).clone()
+            return v.detach().cpu().to(torch.float64).clone()
         if isinstance(v, dict):
             if bool((v['lengths'] == 0).any()):
                 raise ValueError(f"learnable('{name}'): the field is absent in an image of this batch")
-            return v['values'].detach().to(torch.float64).clone()
+            return v['values'].detach().cpu().to(torch.float64).clone()
         rows = []
         for item in v:
             if name == 'profile_gain_table_map':
@@ -837,7 +851,7 @@ class Metadata:
         if not live:
             return view
         view._live_grad = any(_any_requires_grad(v) for v in live.values())
-        from .learnable import DERIVATIONS, derived_of
+        from .learnable import derived_of
         changed = set(live)
         if self._params:
             from .learnable import LEARNABLE_FIELDS
@@ -852,6 +866,14 @@ class Metadata:
                                  uniform=name in self._shared)
         for name in live:
             changed |= derived_of(name)
+        self._derive_into(view, live)
+        view._drop_caches(frozenset(changed))
+        view._changed = frozenset(changed)
+        return view
+
+    def _derive_into(self, view: 'Metadata', live: Dict[str, torch.Tensor]) -> None:
+        """Recompute into ``view`` every field derived from the ``live`` values (exact value, torch gradient)."""
+        from .learnable import DERIVATIONS
         for d in DERIVATIONS:
             names = [s for s in live if s in d.sources]
             if not names or self._sources is None:
@@ -862,9 +884,6 @@ class Metadata:
                 if self._params is not None and o in self._params:
                     continue
                 view._set_tensor(o, v, uniform=False)
-        view._drop_caches(frozenset(changed))
-        view._changed = frozenset(changed)
-        return view
 
     def _derive(self, d, live: Dict[str, torch.Tensor]) -> Dict[str, Any]:
         """Derivation ``d`` of every image with the ``live`` values: exact value, torch gradient."""

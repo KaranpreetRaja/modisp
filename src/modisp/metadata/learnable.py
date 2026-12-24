@@ -53,6 +53,20 @@ def _color_torch(md: Dict[str, Any], ref: Dict[str, Any]) -> Dict[str, torch.Ten
     return compute_color_spec_torch({k: md.get(k) for k in _WHITE_POINT_REQUIRES}, ref)
 
 
+def _xyz_half(m):
+    """The first matrix of the (2, 3, planes) camera_to_rgb_matrix pair, flat."""
+    a = m.reshape(2, -1)[0] if isinstance(m, torch.Tensor) else np.asarray(m, dtype=np.float64).reshape(2, -1)[0]
+    return a
+
+
+def _xyz_half_exact(host: Dict[str, Any]) -> Dict[str, Any]:
+    return {'camera_to_xyz_matrix': _xyz_half(host['camera_to_rgb_matrix'])}
+
+
+def _xyz_half_torch(md: Dict[str, Any], ref: Dict[str, Any]) -> Dict[str, torch.Tensor]:
+    return {'camera_to_xyz_matrix': _xyz_half(md['camera_to_rgb_matrix'])}
+
+
 _EXPOSURE_SOURCES = _EXPOSURE_CURVE_REQUIRES
 _EXPOSURE_OUTPUTS = _EXPOSURE_CURVE_PROVIDES
 
@@ -161,6 +175,8 @@ def _f64(v) -> Optional[torch.Tensor]:
 DERIVATIONS: Tuple[Derivation, ...] = (
     Derivation('color', _WHITE_POINT_REQUIRES, tuple(FIELD_REGISTRY['camera_to_rgb_matrix'].provides),
                ('color_matrix_1',), _color_exact, _color_torch),
+    Derivation('xyz_half', ('camera_to_rgb_matrix',), ('camera_to_xyz_matrix',),
+               (), _xyz_half_exact, _xyz_half_torch),
     Derivation('calibrated', _CALIBRATED_SOURCES, _CALIBRATED_OUTPUTS,
                ('color_matrix_1',), _calibrated_exact, _calibrated_torch),
     Derivation('exposure', _EXPOSURE_SOURCES, _EXPOSURE_OUTPUTS,
@@ -221,8 +237,9 @@ LEARNABLE_FIELDS: Dict[str, LearnableField] = {
     'reduction_matrix_1': LearnableField('source', _COLOR + "; used only without forward matrices", _EXACT),
     'reduction_matrix_2': LearnableField('source', _COLOR + "; used only without forward matrices", _EXACT),
     # colour derived fields (leaves)
-    'camera_to_rgb_matrix': LearnableField('derived', "white balance matrix (pair [XYZ, ProPhoto]); the ProPhoto half "
-                                           "is used by camera_to_xyz", "leaf"),
+    'camera_to_rgb_matrix': LearnableField('derived', "white balance matrix (pair [XYZ, ProPhoto]); the XYZ half is "
+                                           "copied to camera_to_xyz_matrix, the ProPhoto half is read by "
+                                           "camera_to_xyz(matrix_space='prophoto')", "leaf"),
     'camera_to_xyz_matrix': LearnableField('derived', "white balance matrix of the XYZ output space", "leaf"),
     'camera_neutral': LearnableField('derived', "white balance clip point (min(x, neutral)): gradient where the clip "
                                      "is active (hard mode) or with the soft-mode slope", "leaf"),

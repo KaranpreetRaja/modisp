@@ -990,7 +990,7 @@ class WarpRectilinear(Stage):
         per plane and an optional reciprocal model; WarpFisheye (2) has 4 coefficients of the angle
         and no tangential terms. One set per plane (lateral chromatic aberration) or one for all.
         IsNOP (identity radial and zero tangential terms in every set) skips a rectilinear warp; a
-        fisheye warp is never a no-op. The SDK rejects an optical center outside [0, 1].
+        fisheye warp is never a no-op, nor is one with learnable coefficients. The SDK rejects an optical center outside [0, 1].
         """
         oid = int(getattr(op, 'id', 1))
         data = op.data if hasattr(op, 'data') else op
@@ -1019,6 +1019,11 @@ class WarpRectilinear(Stage):
         fisheye = oid == 2
         rad_nop = not fisheye and all(p['kr'][0] == 1.0 and not any(p['kr'][1:]) for p in planes)
         tan_nop = all(p['kt'] == (0.0, 0.0) for p in planes)
+        live = any(isinstance(v, torch.Tensor) and v.requires_grad
+                   for cs in sets for v in cs.values()) or any(
+                   isinstance(v, torch.Tensor) and v.requires_grad for v in data.values())
+        if live:
+            rad_nop = tan_nop = False
         if rad_nop and tan_nop:
             return None
         center = (float(data.get('cx_hat', 0.5)), float(data.get('cy_hat', 0.5)))
@@ -1132,8 +1137,9 @@ class WarpRectilinear(Stage):
         keys = (('kr0', 1.0), ('kr1', 0.0), ('kr2', 0.0), ('kr3', 0.0), ('kt0', 0.0), ('kt1', 0.0))
         if not any(isinstance(cs.get(k), torch.Tensor) and cs.get(k).requires_grad for cs in sets for k, _ in keys):
             return None
-        t = torch.stack([torch.stack([torch.as_tensor(cs.get(k, d), dtype=torch.float64) for k, d in keys])
-                         for cs in sets])
+        def f64(v):     # float64 on the CPU (MPS has none); .to keeps the graph
+            return v.to('cpu').to(torch.float64) if isinstance(v, torch.Tensor) else torch.as_tensor(v, dtype=torch.float64)
+        t = torch.stack([torch.stack([f64(cs.get(k, d)) for k, d in keys]) for cs in sets])
         return t if t.shape[0] == planes else t.expand(planes, -1)
 
     def _position_surrogate(self, x_f: torch.Tensor, wp: Dict[str, torch.Tensor], plans, rects,

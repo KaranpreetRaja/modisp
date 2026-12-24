@@ -42,7 +42,8 @@ A pipeline whose stages read no metadata accepts `{}` without a word. `None` als
   SDK, 0) and `scene_gain` (a linear gain on the scene light, 1).
 - `meta.keys(derived=True)` adds the fields the library derives from them by the rules of the DNG specification, such
   as `camera_to_xyz_matrix`, `camera_neutral`, `render_baseline_exposure`, `total_exposure_ev` and
-  `calibrated_color_matrix_1`. Setting a field recomputes the derived fields that depend on it.
+  `calibrated_color_matrix_1`. Setting a field recomputes the derived fields that depend on it. Setting or learning
+  `camera_to_rgb_matrix` (the pair) sets `camera_to_xyz_matrix` to its XYZ half, which `StandardPipeline` reads.
 
 Names that start with an underscore are left out of `keys()`. Some are internal steps of a derivation
 (`_stage3_gain`, `_exposure_ramp_slope`, ...). Others are caches that stages fill in during a call, and are not part

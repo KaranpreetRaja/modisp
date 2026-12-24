@@ -349,7 +349,8 @@ class RadialVignetteCorrection(Stage):
                 rows = torch.arange(pixels.shape[0], device=dev64) + (origin[0] + first_row)
                 cols = torch.arange(width, device=dev64) + origin[1]
                 gain = vignette_gain_surrogate(params.learnable.to(dev64), rows, cols,
-                                               (bounds_b - bounds_t, bounds_r - bounds_l), pixel_aspect_ratio).to(device)
+                                               (bounds_b - bounds_t, bounds_r - bounds_l), pixel_aspect_ratio)
+                gain = (gain.float() if device.type == 'mps' else gain).to(device)
                 delta = (gain - gain.detach()).float()
             return apply_vignette_correction_vectorized(
                 pixels, mask, table_output_bits, float(use_black_level), normalized, uint16_stage, delta,
