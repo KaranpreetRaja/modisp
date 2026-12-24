@@ -1,8 +1,8 @@
 # MOD-ISP
 
-> This guide is for MOD-ISP 0.1.1. Check your version with modisp.__version__; for another version, read the llms.txt inside your installed package (modisp/llms.txt).
+> This guide is for MOD-ISP 0.1.2. Check your version with modisp.__version__; for another version, read the llms.txt inside your installed package (modisp/llms.txt).
 
-> MOD-ISP (`import modisp`, version 0.1.0) renders raw DNG files to display images in PyTorch with the 17 stages of the DNG specification. Every stage is a named, replaceable `nn.Module` with the same interface, and the whole pipeline is differentiable: gradients reach the raw image, the DNG metadata and any network you put in as a stage. It runs on CPU, CUDA and Apple MPS. Rendering a crop of the output is exact: it equals the same pixels of the full render.
+> MOD-ISP (`import modisp`, version 0.1.2) renders raw DNG files to display images in PyTorch with the 17 stages of the DNG specification. Every stage is a named, replaceable `nn.Module` with the same interface, and the whole pipeline is differentiable: gradients reach the raw image, the DNG metadata and any network you put in as a stage. It runs on CPU, CUDA and Apple MPS. Rendering a crop of the output is exact: it equals the same pixels of the full render.
 
 ## Install
 

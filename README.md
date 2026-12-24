@@ -16,7 +16,7 @@ arXiv 2026
 
 <p>
 <a href="https://modisp.github.io/docs/"><img src="https://img.shields.io/badge/Docs-read%20the%20docs-2da44e?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"></a>
-<img src="https://img.shields.io/badge/Release-v0.1.1-6e40c9?style=for-the-badge&logo=github&logoColor=white" alt="Latest release v0.1.1">
+<img src="https://img.shields.io/badge/Release-v0.1.2-6e40c9?style=for-the-badge&logo=github&logoColor=white" alt="Latest release v0.1.2">
 <img src="https://img.shields.io/badge/License-MIT-444d56?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT license">
 </p>
 

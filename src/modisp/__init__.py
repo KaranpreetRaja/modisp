@@ -32,7 +32,7 @@ from .metadata.learnable import LEARNABLE_FIELDS
 from .api import _CallableModule, linearize, load_raw, read_metadata, render, save
 from . import debug                                         # noqa: F401  (modisp.debug: trace viewers)
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "render",
