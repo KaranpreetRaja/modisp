@@ -655,12 +655,13 @@ def _source_metadata(pipeline, sources, metadata, num_workers) -> List[Dict[str,
     unique = list(dict.fromkeys(sources))
     from concurrent.futures import ThreadPoolExecutor
     from ..metadata.workers import resolve_num_workers
+    from ..runtime import bind_context
     workers = resolve_num_workers(num_workers, len(unique))
     if workers == 1:
         found = [_extract(pipeline, p) for p in unique]
     else:
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            found = list(ex.map(lambda p: _extract(pipeline, p), unique))
+            found = list(ex.map(bind_context(lambda p: _extract(pipeline, p)), unique))
     by_path = dict(zip(unique, found))
     return _Extracted(by_path[s] for s in sources)
 

@@ -25,6 +25,7 @@ None of this changes a result. To switch it off:
 
 from __future__ import annotations
 
+import contextvars
 import ctypes
 import os
 import sys
@@ -37,7 +38,10 @@ _ENV = "MODISP_OPTIMIZE_RUNTIME"
 
 def env(name: str, default: Optional[str] = None) -> Optional[str]:
     """Read ``MODISP_<name>``."""
-    val = os.environ.get("MODISP_" + name)
+    from .options import overlay_text
+    found, val = overlay_text("MODISP_" + name)
+    if not found:
+        val = os.environ.get("MODISP_" + name)
     return default if val is None else val
 
 
@@ -152,6 +156,12 @@ def _strip_pool(workers: int):
     return _STRIP_POOL[2]
 
 
+def bind_context(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """fn wrapped to run in a copy of the current context, so a pool thread sees the caller's ``with`` options."""
+    ctx = contextvars.copy_context()
+    return lambda *args, **kwargs: ctx.copy().run(fn, *args, **kwargs)
+
+
 def for_each_strip(fn: Callable[[Any], None], items: Sequence[Any]) -> None:
     """Call fn on each item, on the strip workers when there are any."""
     pool = _strip_pool(torch.get_num_threads())
@@ -164,7 +174,9 @@ def for_each_strip(fn: Callable[[Any], None], items: Sequence[Any]) -> None:
         for item in items:
             call(item)
     else:
-        list(pool.map(call, items))
+        # Strip threads start with an empty context; hand them the caller's options.
+        ctx = contextvars.copy_context()
+        list(pool.map(lambda item: ctx.copy().run(call, item), items))
 
 
 def strip_spans(length: int, size: int) -> List[Tuple[int, int]]:

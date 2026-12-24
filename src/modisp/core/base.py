@@ -19,8 +19,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
 
-from ..runtime import (STRIP_PIXELS, STRIP_WORKERS, for_each_strip, graph_needed, optimize_runtime, tune_malloc,
-                       use_strips)
+from ..runtime import (STRIP_PIXELS, STRIP_WORKERS, bind_context, for_each_strip, graph_needed, optimize_runtime,
+                       tune_malloc, use_strips)
 from .._lazy_compile import compiler_disable
 from ..errors import CropError, MissingMetadataError, ModispDeviceError, ModispError, UnknownStageError
 from ..warnings import CropPlanningWarning, FallbackWarning, PerformanceHint, warn as _warn, warn_once as _warn_once
@@ -424,7 +424,7 @@ def _load_dngs(
         loaded = [load_one(p) for p in dng_paths]
     else:
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            loaded = list(executor.map(load_one, dng_paths))
+            loaded = list(executor.map(bind_context(load_one), dng_paths))
 
     raw_images: List[Tensor] = [img for img, _ in loaded]
     metadata_list: List[Dict[str, Any]] = [meta for _, meta in loaded]
@@ -476,7 +476,7 @@ def _load_dngs_with_metadata(
         raw_images: List[Tensor] = [load_one(p) for p in dng_paths]
     else:
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            raw_images = list(executor.map(load_one, dng_paths))
+            raw_images = list(executor.map(bind_context(load_one), dng_paths))
 
     raw_images = _unify_raw_dtypes(raw_images)
 
@@ -1992,7 +1992,7 @@ class Pipeline(_Settings, nn.Module, ABC, metaclass=_PipelineMeta):
                 run_one(module)
         else:
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                list(executor.map(run_one, modules))
+                list(executor.map(bind_context(run_one), modules))
         if hasattr(metadata_batch, '_commit_caches'):
             metadata_batch._commit_caches()
 
@@ -2341,12 +2341,13 @@ class Pipeline(_Settings, nn.Module, ABC, metaclass=_PipelineMeta):
 
         prefetch = ThreadPoolExecutor(max_workers=1) if len(groups) >= 3 and optimize_runtime() else None
         results: List[Optional[Tensor]] = [None] * len(paths)
+        load_bound = bind_context(load)
         try:
-            pending = prefetch.submit(load, groups[0]) if prefetch else None
+            pending = prefetch.submit(load_bound, groups[0]) if prefetch else None
             for k, group in enumerate(groups):
                 loaded = pending.result() if prefetch else load(group)
                 if prefetch and k + 1 < len(groups):
-                    pending = prefetch.submit(load, groups[k + 1])
+                    pending = prefetch.submit(load_bound, groups[k + 1])
                 x, metadata_batch, padding_info = loaded
                 del loaded
                 out = self._forward_loaded(x, metadata_batch, padding_info, [paths[i] for i in group], None,

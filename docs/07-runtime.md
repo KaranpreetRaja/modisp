@@ -99,7 +99,11 @@ modisp.options.optimize_runtime = True
 | `metadata_cache_dir` | `None` | the on-disk metadata cache that pipelines and datasets built afterwards use |
 
 The environment variables `MODISP_OPTIMIZE_RUNTIME` and `MODISP_METADATA_CACHE_DIR` give the initial values. A
-change is passed on to DataLoader and renderer workers started afterwards. `modisp.options.status()` returns each
+change is passed on to DataLoader and renderer workers started afterwards. A `with modisp.options(...)` block
+applies to the current thread only (other threads keep their values) and to the workers that `RawLoader` and
+`render_many` start inside it. For your own DataLoader or other processes, assign the option
+(`modisp.options.metadata_cache_dir = ...`). If any value in the call is invalid, nothing changes. Calling `modisp.options(...)` without `with` has no
+effect and warns; assign the attribute to change an option for the whole process. `modisp.options.status()` returns each
 option with its value and source (`"set"` for an environment variable or an assignment, else `"default"`). Under
 `"active"` it shows which optimizations are on.
 

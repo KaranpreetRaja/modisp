@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from ..runtime import bind_context
 from .sources import (
     TRANSPOSING_ORIENTATIONS,
     DngMeta,
@@ -309,7 +310,7 @@ def scan_paths(
 
     if todo:
         with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as ex:
-            for p, key, err in ex.map(one, todo):
+            for p, key, err in ex.map(bind_context(one), todo):
                 if err is not None:
                     failed.append((p, err))
                     continue
@@ -380,7 +381,7 @@ def group_samples(samples: Sequence[Sample],
     by_key: Dict[ShapeKey, List[int]] = {}
     unknown: List[int] = []
     with ThreadPoolExecutor(max_workers=min(workers, max(1, len(samples)))) as ex:
-        for i, key in ex.map(one, list(enumerate(samples))):
+        for i, key in ex.map(bind_context(one), list(enumerate(samples))):
             if key is None:
                 unknown.append(i)
             else:

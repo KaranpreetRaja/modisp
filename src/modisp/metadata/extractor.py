@@ -232,9 +232,10 @@ class MetadataExtractor:
             return [self.extract_from_file(p, desired_keys, shape_for(i))
                     for i, p in enumerate(file_paths)]
 
+        from ..runtime import bind_context
         with ThreadPoolExecutor(max_workers=workers) as executor:
             return list(executor.map(
-                lambda ip: self.extract_from_file(ip[1], desired_keys, shape_for(ip[0])),
+                bind_context(lambda ip: self.extract_from_file(ip[1], desired_keys, shape_for(ip[0]))),
                 enumerate(file_paths),
             ))
 
